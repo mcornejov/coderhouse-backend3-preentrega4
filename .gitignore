@@ -1,0 +1,17 @@
+# Dependencias
+node_modules/
+
+# Variables de entorno (nunca versionar credenciales)
+.env
+
+# El proyecto fija sus versiones con pnpm-lock.yaml
+package-lock.json
+
+# Registros
+*.log
+npm-debug.log*
+
+# Sistema operativo y editor
+.DS_Store
+Thumbs.db
+.vscode/

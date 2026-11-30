@@ -1,0 +1,94 @@
+import { expect } from 'chai';
+import { spawnSync } from 'node:child_process';
+import { loadConfig } from '../src/config/index.js';
+
+const VALID_ENV = Object.freeze({
+  PORT: '8080',
+  MONGODB_URI: 'mongodb://127.0.0.1:27017/shipnow',
+  NODE_ENV: 'development',
+});
+
+describe('Configuración de entorno', () => {
+  it('devuelve la configuración cuando las tres variables son válidas', () => {
+    const config = loadConfig(VALID_ENV);
+
+    expect(config).to.deep.equal({
+      port: 8080,
+      mongoUri: 'mongodb://127.0.0.1:27017/shipnow',
+      nodeEnv: 'development',
+    });
+  });
+
+  it('entrega el puerto como número', () => {
+    expect(loadConfig({ ...VALID_ENV, PORT: '3000' }).port).to.equal(3000);
+  });
+
+  it('acepta una URI de MongoDB Atlas', () => {
+    const uri = 'mongodb+srv://usuario:clave@cluster.mongodb.net/shipnow';
+    expect(loadConfig({ ...VALID_ENV, MONGODB_URI: uri }).mongoUri).to.equal(uri);
+  });
+
+  it('la configuración no se puede modificar', () => {
+    const config = loadConfig(VALID_ENV);
+    expect(() => {
+      config.port = 1;
+    }).to.throw(TypeError);
+  });
+
+  for (const variable of ['PORT', 'MONGODB_URI', 'NODE_ENV']) {
+    it(`falla con un mensaje que nombra ${variable} cuando falta`, () => {
+      const env = { ...VALID_ENV };
+      delete env[variable];
+
+      expect(() => loadConfig(env)).to.throw(Error, `Falta ${variable}`);
+    });
+
+    it(`trata ${variable} vacía o con solo espacios como faltante`, () => {
+      expect(() => loadConfig({ ...VALID_ENV, [variable]: '   ' })).to.throw(`Falta ${variable}`);
+    });
+  }
+
+  it('informa todas las variables faltantes en un solo error', () => {
+    expect(() => loadConfig({}))
+      .to.throw(Error)
+      .with.property('message')
+      .that.includes('Falta PORT')
+      .and.includes('Falta MONGODB_URI')
+      .and.includes('Falta NODE_ENV');
+  });
+
+  it('rechaza un PORT que no es un entero entre 1 y 65535', () => {
+    for (const port of ['abc', '0', '65536', '80.5', '-1', '8080x']) {
+      expect(() => loadConfig({ ...VALID_ENV, PORT: port }), port).to.throw('PORT debe ser');
+    }
+  });
+
+  it('rechaza una MONGODB_URI que no es de MongoDB', () => {
+    expect(() => loadConfig({ ...VALID_ENV, MONGODB_URI: 'http://localhost' })).to.throw(
+      'MONGODB_URI debe comenzar',
+    );
+  });
+
+  it('rechaza un NODE_ENV desconocido', () => {
+    expect(() => loadConfig({ ...VALID_ENV, NODE_ENV: 'staging' })).to.throw('NODE_ENV debe ser');
+  });
+
+  it('el servidor no arranca si falta MONGODB_URI y explica el motivo', () => {
+    // Se ejecuta el servidor real en otro proceso, desde una carpeta sin archivo .env
+    const servidor = new URL('../src/server.js', import.meta.url).pathname;
+    const { MONGODB_URI, ...envSinUri } = process.env;
+
+    const resultado = spawnSync(process.execPath, [servidor], {
+      cwd: new URL('.', import.meta.url).pathname,
+      env: envSinUri,
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+
+    expect(resultado.status).to.equal(1);
+    expect(resultado.stderr).to.include('Falta MONGODB_URI');
+    expect(resultado.stdout).to.not.include('escuchando');
+    // Solo el mensaje: sin la traza de Node alrededor
+    expect(resultado.stderr).to.not.match(/^\s+at /m);
+  });
+});
