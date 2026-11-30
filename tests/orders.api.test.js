@@ -184,18 +184,15 @@ describe('API de pedidos (creación y estados)', () => {
       const pedido = await crearPedido(cliente._id);
       await asignar(pedido._id);
       const original = deliveriesRepository.setStatusByOrder;
-      const consola = console.error;
       deliveriesRepository.setStatusByOrder = async () => {
         throw new Error('conexión perdida');
       };
-      console.error = () => {};
 
       let fallida;
       try {
         fallida = await cambiarEstado(pedido._id, ORDER_STATUS.CANCELLED);
       } finally {
         deliveriesRepository.setStatusByOrder = original;
-        console.error = consola;
       }
 
       expectError(fallida, 500, 'INTERNAL_SERVER_ERROR');

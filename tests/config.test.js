@@ -1,5 +1,9 @@
 import { expect } from 'chai';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config/index.js';
 
 const VALID_ENV = Object.freeze({
@@ -73,22 +77,34 @@ describe('Configuración de entorno', () => {
     expect(() => loadConfig({ ...VALID_ENV, NODE_ENV: 'staging' })).to.throw('NODE_ENV debe ser');
   });
 
-  it('el servidor no arranca si falta MONGODB_URI y explica el motivo', () => {
-    // Se ejecuta el servidor real en otro proceso, desde una carpeta sin archivo .env
-    const servidor = new URL('../src/server.js', import.meta.url).pathname;
+  it('el servidor no arranca si falta MONGODB_URI: lo registra como fatal y termina con código 1', () => {
+    // Se ejecuta el servidor real en otro proceso, desde una carpeta temporal sin archivo .env
+    const servidor = fileURLToPath(new URL('../src/server.js', import.meta.url));
+    const carpeta = fs.mkdtempSync(path.join(os.tmpdir(), 'shipnow-config-'));
     const { MONGODB_URI, ...envSinUri } = process.env;
 
-    const resultado = spawnSync(process.execPath, [servidor], {
-      cwd: new URL('.', import.meta.url).pathname,
-      env: envSinUri,
-      encoding: 'utf8',
-      timeout: 10000,
-    });
+    try {
+      const resultado = spawnSync(process.execPath, [servidor], {
+        cwd: carpeta,
+        env: { ...envSinUri, NODE_ENV: 'development' },
+        encoding: 'utf8',
+        timeout: 10000,
+      });
 
-    expect(resultado.status).to.equal(1);
-    expect(resultado.stderr).to.include('Falta MONGODB_URI');
-    expect(resultado.stdout).to.not.include('escuchando');
-    // Solo el mensaje: sin la traza de Node alrededor
-    expect(resultado.stderr).to.not.match(/^\s+at /m);
+      expect(resultado.status).to.equal(1);
+      expect(resultado.stderr).to.match(/\[fatal\] +Configuración de entorno inválida/);
+      expect(resultado.stderr).to.include('Falta MONGODB_URI');
+      expect(resultado.stdout).to.not.include('escuchando');
+      // Solo el mensaje: sin la traza de Node alrededor
+      expect(resultado.stderr).to.not.match(/^\s+at /m);
+
+      // La falla queda además en el archivo de errores, aunque el proceso termine de inmediato
+      const [archivo] = fs.readdirSync(path.join(carpeta, 'logs')).filter((nombre) => /^error-.*\.log$/.test(nombre));
+      const contenido = fs.readFileSync(path.join(carpeta, 'logs', archivo), 'utf8');
+      expect(contenido).to.match(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[fatal\] +Configuración de entorno inválida/);
+      expect(contenido).to.include('Falta MONGODB_URI');
+    } finally {
+      fs.rmSync(carpeta, { recursive: true, force: true });
+    }
   });
 });

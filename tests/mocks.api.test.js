@@ -1,5 +1,4 @@
 import { expect } from 'chai';
-import { spawn } from 'node:child_process';
 import request from 'supertest';
 import bcrypt from 'bcrypt';
 import app from '../src/app.js';
@@ -14,7 +13,7 @@ import {
   USER_ROLES,
 } from '../src/constants/index.js';
 import { usersRepository } from '../src/repositories/users.repository.js';
-import { clearDatabase, expectError } from './helpers.js';
+import { clearDatabase, expectError, startServer } from './helpers.js';
 
 const contarDocumentos = async () => ({
   users: await UserModel.countDocuments(),
@@ -328,11 +327,9 @@ describe('API de datos de prueba (/api/mocks)', () => {
   describe('falla de la base durante la carga', () => {
     it('responde 500 MOCK_GENERATION_ERROR con el formato común y sin detalles internos', async () => {
       const original = usersRepository.insertMany;
-      const consola = console.error;
       usersRepository.insertMany = async () => {
         throw new Error('connect ECONNREFUSED 10.0.0.5:27017');
       };
-      console.error = () => {};
 
       let respuestas;
       try {
@@ -342,7 +339,6 @@ describe('API de datos de prueba (/api/mocks)', () => {
         ];
       } finally {
         usersRepository.insertMany = original;
-        console.error = consola;
       }
 
       for (const response of respuestas) {
@@ -355,23 +351,16 @@ describe('API de datos de prueba (/api/mocks)', () => {
 
   describe('en producción', () => {
     // Se levanta el servidor real en otro proceso con NODE_ENV=production
-    const PUERTO = 8099;
-    const base = `http://127.0.0.1:${PUERTO}`;
     let servidor;
+    let base;
 
     before(async function () {
-      this.timeout(15000);
-      servidor = spawn(process.execPath, [new URL('../src/server.js', import.meta.url).pathname], {
-        env: { ...process.env, NODE_ENV: 'production', PORT: String(PUERTO) },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      await new Promise((resolve, reject) => {
-        servidor.stdout.on('data', (salida) => String(salida).includes('escuchando') && resolve());
-        servidor.once('exit', (codigo) => reject(new Error(`El servidor terminó con código ${codigo}`)));
-      });
+      this.timeout(20000);
+      servidor = await startServer({ NODE_ENV: 'production' });
+      ({ base } = servidor);
     });
 
-    after(() => servidor?.kill());
+    after(() => servidor?.stop());
 
     it('las rutas de mocks no existen y el resto de la API sigue funcionando', async () => {
       for (const [method, ruta] of [
