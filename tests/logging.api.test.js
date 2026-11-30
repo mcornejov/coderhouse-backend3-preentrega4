@@ -83,7 +83,7 @@ describe('Registro de eventos de la API', () => {
       // Se usa un servidor real: supertest no permite cortar la conexión a mitad de la petición
       const servidor = app.listen(0);
       await new Promise((resolve) => servidor.once('listening', resolve));
-      const cuerpo = JSON.stringify(validUser());
+      const cuerpo = JSON.stringify(validUser({ email: 'abortada@test.com' }));
 
       try {
         // Registrar un usuario tarda varios milisegundos (hash de la contraseña): se corta antes
@@ -101,6 +101,9 @@ describe('Registro de eventos de la API', () => {
         expect(await esperarHttp('POST /api/users?caso=abortada abortada')).to.equal(true);
       } finally {
         await new Promise((resolve) => servidor.close(resolve));
+        // Aunque el cliente se haya ido, el servidor termina de registrar al usuario: se espera a
+        // que lo haga para que esa escritura no caiga en medio de la prueba siguiente
+        await waitFor(() => mensajes('info').some((mensaje) => mensaje.startsWith('Usuario registrado')));
       }
     });
   });
