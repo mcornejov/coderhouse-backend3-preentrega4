@@ -21,20 +21,25 @@ function crearRes({ headersSent = false } = {}) {
 
 const req = { method: 'GET', originalUrl: '/api/prueba' };
 
-/** Ejecuta el middleware silenciando el registro en consola y devuelve lo que ocurrió. */
-function manejar(error, { exposeDetails = false, res = crearRes() } = {}) {
+/** Logger simulado: guarda cada registro con su nivel para poder revisarlo. */
+function crearLoggerEspia() {
   const registros = [];
-  const original = console.error;
-  console.error = (...args) => registros.push(args);
+  const nivel = (level) => (entrada) => {
+    // El middleware registra un texto (advertencias) o un objeto `{ message, stack }` (errores)
+    const { message, ...meta } = typeof entrada === 'string' ? { message: entrada } : entrada;
+    registros.push({ level, message, meta });
+  };
+  return { registros, warning: nivel('warning'), error: nivel('error') };
+}
+
+/** Ejecuta el middleware con un logger simulado y devuelve lo que ocurrió. */
+function manejar(error, { exposeDetails = false, res = crearRes() } = {}) {
+  const logger = crearLoggerEspia();
   let delegado;
-  try {
-    createErrorHandler({ exposeDetails })(error, req, res, (e) => {
-      delegado = e;
-    });
-  } finally {
-    console.error = original;
-  }
-  return { res, registros, delegado };
+  createErrorHandler({ exposeDetails, logger })(error, req, res, (e) => {
+    delegado = e;
+  });
+  return { res, registros: logger.registros, delegado };
 }
 
 describe('Diccionario de errores', () => {
@@ -103,8 +108,8 @@ describe('AppError', () => {
 });
 
 describe('Middleware global de errores', () => {
-  it('responde un AppError con su status, código y mensaje, sin registrarlo', () => {
-    const { res, registros } = manejar(new AppError(ERRORS.USER_NOT_FOUND));
+  it('responde un AppError con su status, código y mensaje', () => {
+    const { res } = manejar(new AppError(ERRORS.USER_NOT_FOUND));
 
     expect(res.statusCode).to.equal(404);
     expect(res.body).to.deep.equal({
@@ -112,7 +117,18 @@ describe('Middleware global de errores', () => {
       error: 'USER_NOT_FOUND',
       message: ERRORS.USER_NOT_FOUND.message,
     });
-    expect(registros).to.be.empty;
+  });
+
+  it('registra un error esperado (4xx) como warning, con el código, la ruta y el mensaje', () => {
+    const { registros } = manejar(new AppError(ERRORS.USER_NOT_FOUND));
+
+    expect(registros).to.have.length(1);
+    expect(registros[0].level).to.equal('warning');
+    expect(registros[0].message).to.equal(
+      `404 USER_NOT_FOUND en GET /api/prueba: ${ERRORS.USER_NOT_FOUND.message}`,
+    );
+    // Un error esperado no necesita traza: no es una falla del código
+    expect(registros[0].meta).to.deep.equal({});
   });
 
   it('una falla inesperada responde 500 con mensaje genérico y queda registrada', () => {
@@ -125,6 +141,12 @@ describe('Middleware global de errores', () => {
       message: ERRORS.INTERNAL_SERVER_ERROR.message,
     });
     expect(registros).to.have.length(1);
+    expect(registros[0].level).to.equal('error');
+    // El registro conserva lo que el cliente no ve: el mensaje original y la traza
+    expect(registros[0].message).to.equal(
+      '500 INTERNAL_SERVER_ERROR en GET /api/prueba: leyendo la propiedad secreta de undefined',
+    );
+    expect(registros[0].meta.stack).to.match(/^TypeError: leyendo la propiedad secreta de undefined\n\s+at /);
   });
 
   it('un error del driver de MongoDB responde DATABASE_ERROR sin filtrar su mensaje', () => {
@@ -135,22 +157,29 @@ describe('Middleware global de errores', () => {
     expect(res.statusCode).to.equal(500);
     expect(res.body.error).to.equal('DATABASE_ERROR');
     expect(JSON.stringify(res.body)).to.not.include('10.0.0.5');
-    expect(registros).to.have.length(1);
+    expect(registros.map((registro) => registro.level)).to.deep.equal(['error']);
+    expect(registros[0].message).to.include('500 DATABASE_ERROR').and.include('ECONNREFUSED');
   });
 
-  it('registra los AppError de servidor (5xx) aunque sean esperados', () => {
-    const { res, registros } = manejar(new AppError(ERRORS.MOCK_GENERATION_ERROR));
+  it('registra los AppError de servidor (5xx) como error, con la traza de su causa', () => {
+    const causa = new Error('E11000 duplicate key');
+    const { res, registros } = manejar(
+      new AppError(ERRORS.MOCK_GENERATION_ERROR, undefined, { cause: causa }),
+    );
 
     expect(res.statusCode).to.equal(500);
     expect(res.body.error).to.equal('MOCK_GENERATION_ERROR');
-    expect(registros).to.have.length(1);
+    expect(registros.map((registro) => registro.level)).to.deep.equal(['error']);
+    expect(registros[0].meta.stack).to.include('AppError: ').and.include('Causa: Error: E11000 duplicate key');
   });
 
   it('tolera valores lanzados que no son un Error', () => {
-    for (const valor of [undefined, null, 'texto', 42, {}]) {
-      const { res } = manejar(valor);
+    // Object.create(null) no se puede convertir a texto con String(): también debe tolerarse
+    for (const valor of [undefined, null, 'texto', 42, {}, Object.create(null)]) {
+      const { res, registros } = manejar(valor);
       expect(res.statusCode).to.equal(500);
       expect(res.body.error).to.equal('INTERNAL_SERVER_ERROR');
+      expect(registros.map((registro) => registro.level)).to.deep.equal(['error']);
     }
   });
 
@@ -160,6 +189,18 @@ describe('Middleware global de errores', () => {
 
     expect(manejar(ajeno).res.statusCode).to.equal(500);
     expect(manejar(delLector).res.body.error).to.equal('PAYLOAD_TOO_LARGE');
+  });
+
+  it('un problema de la petición detectado por Express (4xx) también es un warning', () => {
+    const jsonRoto = Object.assign(new SyntaxError('Unexpected end of JSON input'), {
+      type: 'entity.parse.failed',
+      status: 400,
+      expose: true,
+    });
+    const { res, registros } = manejar(jsonRoto);
+
+    expect(res.body.error).to.equal('INVALID_JSON');
+    expect(registros.map((registro) => registro.level)).to.deep.equal(['warning']);
   });
 
   it('si la respuesta ya comenzó a enviarse delega en Express y no responde de nuevo', () => {

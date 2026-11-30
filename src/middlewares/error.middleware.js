@@ -1,5 +1,7 @@
+import { inspect } from 'node:util';
 import { RESPONSE_STATUS } from '../constants/index.js';
 import { AppError, ERRORS } from '../errors/index.js';
+import { logger as appLogger } from '../utils/logger.js';
 
 // Errores que el lector de JSON de Express atribuye al cliente, según su status HTTP
 const CLIENT_ERRORS_BY_STATUS = new Map([
@@ -36,18 +38,35 @@ function definitionFor(error) {
 }
 
 /**
+ * Traza de un error para el registro. Si el error envuelve a otro (`cause`), agrega también
+ * la traza del original, que es la que dice dónde nació la falla.
+ * @param {unknown} error
+ * @returns {string|undefined}
+ */
+function traceOf(error) {
+  if (!(error instanceof Error)) return undefined;
+  const { cause } = error;
+  if (cause === undefined) return error.stack;
+  return `${error.stack}\nCausa: ${cause instanceof Error ? cause.stack : inspect(cause)}`;
+}
+
+/**
  * Crea el middleware global de errores: el único lugar de la API que arma respuestas de error.
  *
  * - Un AppError responde con su código, status y mensaje.
  * - Un problema de la petición detectado por Express responde con su entrada del diccionario.
  * - Cualquier otra falla responde un 500 con mensaje genérico, sin detalles internos.
- * Todo error de servidor (5xx) queda registrado en la consola.
  *
- * @param {{ exposeDetails?: boolean }} [options]
+ * Cada error queda además en el registro, con un nivel acorde a su gravedad: los errores
+ * esperados (4xx) como `warning` y las fallas del servidor (5xx) como `error`, con su traza.
+ *
+ * @param {{ exposeDetails?: boolean,
+ *   logger?: { warning: Function, error: Function } }} [options]
  *   `exposeDetails`: agrega la propiedad `details` a la respuesta. Pensado solo para desarrollo.
+ *   `logger`: destino del registro; por defecto, el logger de la aplicación.
  * @returns {import('express').ErrorRequestHandler}
  */
-export function createErrorHandler({ exposeDetails = false } = {}) {
+export function createErrorHandler({ exposeDetails = false, logger = appLogger } = {}) {
   // Express reconoce un middleware de errores por sus cuatro parámetros
   return function errorHandler(error, req, res, next) {
     // Si la respuesta ya comenzó a enviarse no se puede cambiar: se delega en Express
@@ -59,17 +78,21 @@ export function createErrorHandler({ exposeDetails = false } = {}) {
     const esAppError = error instanceof AppError;
     // Un AppError ya trae el código y el status de su entrada del diccionario
     const { code, statusCode } = esAppError ? error : definitionFor(error);
+    // El mensaje de una falla inesperada puede traer datos internos: se responde el del diccionario
+    const message = esAppError ? error.message : ERRORS[code].message;
+    const origen = `${statusCode} ${code} en ${req.method} ${req.originalUrl}`;
 
     if (statusCode >= SERVER_ERROR_STATUS) {
-      console.error(`[error] ${req.method} ${req.originalUrl}:`, error);
+      // El registro sí conserva el mensaje original y la traza: es lo que permite investigar.
+      // `inspect` describe cualquier valor lanzado, incluso los que no se pueden convertir a texto.
+      const original = error instanceof Error ? error.message : inspect(error);
+      // Se registra como objeto: así la traza no se pierde aunque la URL traiga un "%"
+      logger.error({ message: `${origen}: ${original}`, stack: traceOf(error) });
+    } else {
+      logger.warning(`${origen}: ${message}`);
     }
 
-    const body = {
-      status: RESPONSE_STATUS.ERROR,
-      error: code,
-      // El mensaje de una falla inesperada puede traer datos internos: se responde el del diccionario
-      message: esAppError ? error.message : ERRORS[code].message,
-    };
+    const body = { status: RESPONSE_STATUS.ERROR, error: code, message };
 
     if (exposeDetails) {
       const details = esAppError ? (error.details ?? error.cause?.message) : error?.message;
