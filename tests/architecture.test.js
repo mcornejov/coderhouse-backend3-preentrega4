@@ -1,11 +1,12 @@
 import { expect } from 'chai';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as constants from '../src/constants/index.js';
 import { ERRORS } from '../src/errors/index.js';
 
 // Reglas de dependencia entre capas, verificadas sobre el código fuente.
-const SRC = new URL('../src/', import.meta.url).pathname;
+const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 
 function archivosDe(carpeta) {
   return readdirSync(carpeta, { withFileTypes: true }).flatMap((entrada) => {
@@ -16,7 +17,8 @@ function archivosDe(carpeta) {
 }
 
 const archivos = archivosDe(SRC).map((ruta) => ({
-  nombre: relative(SRC, ruta),
+  // Siempre con "/" como separador, también en Windows
+  nombre: relative(SRC, ruta).split(sep).join('/'),
   contenido: readFileSync(ruta, 'utf8'),
 }));
 const deCapa = (capa) => archivos.filter((archivo) => archivo.nombre.startsWith(`${capa}/`));
@@ -47,6 +49,37 @@ describe('Arquitectura por capas', () => {
     expect(fueraDeLugar).to.deep.equal([]);
   });
 
+  it('Winston solo se configura en config/logger.config.js', () => {
+    const conWinston = archivos
+      .filter((archivo) => importaciones(archivo).some((ruta) => ruta.startsWith('winston')))
+      .map((archivo) => archivo.nombre);
+
+    expect(conWinston).to.deep.equal(['config/logger.config.js']);
+  });
+
+  it('no quedan mensajes sueltos en la consola: todo registro pasa por el logger', () => {
+    const conConsola = archivos
+      .filter((archivo) => /\bconsole\.\w+\(/.test(archivo.contenido))
+      .map((archivo) => archivo.nombre);
+
+    expect(conConsola).to.deep.equal([]);
+  });
+
+  it('el logger se usa desde el arranque, la conexión, los middlewares y los services', () => {
+    const conLogger = archivos
+      .filter((archivo) => importaciones(archivo).some((ruta) => ruta.endsWith('/utils/logger.js')))
+      .map((archivo) => archivo.nombre);
+
+    expect(conLogger).to.include.members([
+      'config/db.config.js',
+      'middlewares/error.middleware.js',
+      'middlewares/httpLogger.middleware.js',
+      'services/mocks.service.js',
+      'services/orders.service.js',
+    ]);
+    expect(archivos.find((archivo) => archivo.nombre === 'server.js').contenido).to.include('logger.fatal(');
+  });
+
   it('solo los repositories importan modelos', () => {
     const conModelos = archivos
       .filter((archivo) => importaciones(archivo).some((ruta) => ruta.includes('/models/')))
@@ -56,10 +89,15 @@ describe('Arquitectura por capas', () => {
   });
 
   it('los controllers dependen de services y nunca de repositories ni de modelos', () => {
+    // La prueba del logger es una herramienta interna sin lógica de negocio: no tiene service
+    const SIN_SERVICE = ['controllers/logger.controller.js'];
+
     for (const archivo of deCapa('controllers')) {
       const rutas = importaciones(archivo);
 
-      expect(rutas.some((ruta) => ruta.includes('/services/')), archivo.nombre).to.equal(true);
+      expect(rutas.some((ruta) => ruta.includes('/services/')), archivo.nombre).to.equal(
+        !SIN_SERVICE.includes(archivo.nombre),
+      );
       expect(rutas.filter((ruta) => /\/(repositories|models)\//.test(ruta)), archivo.nombre).to.be
         .empty;
     }
@@ -152,6 +190,8 @@ describe('Constantes del dominio', () => {
       'PRODUCT_LIMITS',
       'USER_LIMITS',
       'ORDER_LIMITS',
+      'LOG_LEVEL',
+      'LOG_LEVEL_PRIORITY',
       'ORDER_TRANSITIONS',
       'DELIVERY_STATUS_FOR_ORDER',
       'DELIVERY_FINAL_STATUSES',
