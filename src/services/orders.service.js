@@ -13,6 +13,7 @@ import {
 } from '../constants/index.js';
 import { AppError, ERRORS } from '../errors/index.js';
 import { calculateOrderTotal } from '../utils/orders.js';
+import { logger as appLogger } from '../utils/logger.js';
 import {
   hasLetterOrDigit,
   isNonNegativeNumber,
@@ -38,15 +39,21 @@ export class OrdersService {
   #repository;
   #users;
   #deliveries;
+  #logger;
 
   /**
    * @param {object} repository objeto con la interfaz de OrdersRepository
-   * @param {{ usersRepository: object, deliveriesRepository: object }} dependencias
+   * @param {{ usersRepository: object, deliveriesRepository: object, logger?: object }} dependencias
+   *   `logger`: destino del registro de eventos; por defecto, el logger de la aplicación
    */
-  constructor(repository, { usersRepository: users, deliveriesRepository: deliveries }) {
+  constructor(
+    repository,
+    { usersRepository: users, deliveriesRepository: deliveries, logger = appLogger },
+  ) {
     this.#repository = repository;
     this.#users = users;
     this.#deliveries = deliveries;
+    this.#logger = logger;
   }
 
   /**
@@ -117,11 +124,16 @@ export class OrdersService {
     // Si el cliente fue eliminado mientras se guardaba el pedido, el pedido no debe quedar
     if (!(await this.#users.getById(customer))) {
       await this.#repository.deleteById(pedido._id);
+      this.#logger.warning(
+        `Pedido ${pedido._id} descartado: su cliente ${customer} fue eliminado mientras se creaba`,
+      );
       throw new AppError(
         ERRORS.USER_NOT_FOUND,
         'No se encontró el usuario indicado para crear el pedido',
       );
     }
+
+    this.#logger.info(`Pedido creado: ${pedido._id} (cliente ${customer}, total ${pedido.total})`);
     return pedido;
   }
 
@@ -169,8 +181,13 @@ export class OrdersService {
       // Si la entrega no se pudo actualizar, el pedido vuelve a su estado anterior para que
       // la operación se pueda reintentar
       await this.#repository.updateStatus(id, nuevo, actual);
+      this.#logger.warning(
+        `Pedido ${id}: no se pudo actualizar su entrega y el estado volvió a ${actual}`,
+      );
       throw error;
     }
+
+    this.#logger.info(`Pedido ${id}: estado ${actual} → ${nuevo}`);
     return actualizado;
   }
 

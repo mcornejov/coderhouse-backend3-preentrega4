@@ -54,7 +54,14 @@ function fakeRepositories({
 }
 
 const hashPassword = async (password) => `hash(${password})`;
-const crearService = (repositories) => new MocksService(repositories, { hashPassword });
+const crearService = (repositories, logger) => new MocksService(repositories, { hashPassword, logger });
+
+/** Logger simulado: guarda cada registro con su nivel. */
+function crearLoggerEspia() {
+  const registros = [];
+  const nivel = (level) => (message) => registros.push({ level, message });
+  return { registros, debug: nivel('debug'), info: nivel('info'), warning: nivel('warning') };
+}
 
 async function capturar(promesa) {
   try {
@@ -314,6 +321,36 @@ describe('MocksService (sin base de datos)', () => {
         expect(error.statusCode).to.equal(400);
         expect(repositories.registro, JSON.stringify(body)).to.have.length(0);
       }
+    });
+  });
+  describe('registro de eventos', () => {
+    it('una vista previa solo deja un registro de nivel debug', () => {
+      const logger = crearLoggerEspia();
+      crearService(fakeRepositories(), logger).previewOrders('3');
+
+      expect(logger.registros).to.deep.equal([
+        { level: 'debug', message: 'Datos de prueba: vista previa de 3 pedidos, sin guardar' },
+      ]);
+    });
+
+    it('una carga queda como info y avisa con un warning las entregas sin repartidor', async () => {
+      const logger = crearLoggerEspia();
+      // 10 usuarios traen 3 repartidores: de 5 entregas, 2 quedan sin asignar
+      await crearService(fakeRepositories(), logger).generateData({ users: 10, orders: 5, deliveries: 5 });
+
+      expect(logger.registros).to.deep.equal([
+        { level: 'warning', message: 'Datos de prueba: 2 de 5 entregas quedaron sin repartidor asignado' },
+        { level: 'info', message: 'Datos de prueba cargados: 10 users, 5 orders, 5 deliveries' },
+      ]);
+    });
+
+    it('una cantidad inválida o una carga fallida no dejan registro: de eso se encarga el middleware', async () => {
+      const logger = crearLoggerEspia();
+
+      await capturar(crearService(fakeRepositories(), logger).seedUsers('-5'));
+      await capturar(crearService(fakeRepositories({ fallaAlInsertar: true }), logger).seedUsers('3'));
+
+      expect(logger.registros).to.deep.equal([]);
     });
   });
 });

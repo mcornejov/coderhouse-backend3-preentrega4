@@ -15,6 +15,7 @@ import {
 } from '../constants/index.js';
 import { AppError, ERRORS } from '../errors/index.js';
 import { isPlainObject } from '../utils/validators.js';
+import { logger as appLogger } from '../utils/logger.js';
 
 const { DEFAULT_QUANTITY, MAX_QUANTITY } = MOCK_LIMITS;
 // Tipos de dato que acepta la carga combinada, en el orden en que se insertan
@@ -33,16 +34,19 @@ export class MocksService {
   #orders;
   #deliveries;
   #hashPassword;
+  #logger;
 
   /**
    * @param {{ usersRepository: object, ordersRepository: object, deliveriesRepository: object }} repositories
-   * @param {{ hashPassword?: (password: string) => Promise<string> }} [opciones]
+   * @param {{ hashPassword?: (password: string) => Promise<string>, logger?: object }} [opciones]
+   *   `logger`: destino del registro de eventos; por defecto, el logger de la aplicación
    */
-  constructor(repositories, { hashPassword = hashWithBcrypt } = {}) {
+  constructor(repositories, { hashPassword = hashWithBcrypt, logger = appLogger } = {}) {
     this.#users = repositories.usersRepository;
     this.#orders = repositories.ordersRepository;
     this.#deliveries = repositories.deliveriesRepository;
     this.#hashPassword = hashPassword;
+    this.#logger = logger;
   }
 
   /**
@@ -52,6 +56,7 @@ export class MocksService {
    */
   previewUsers(qty) {
     const cantidad = this.#parseQuantity(qty, DEFAULT_QUANTITY);
+    this.#logPreview(cantidad, 'usuarios');
     return generateMockUsers(cantidad).map(({ password, ...usuario }) => usuario);
   }
 
@@ -62,6 +67,7 @@ export class MocksService {
    */
   previewDrivers(qty) {
     const cantidad = this.#parseQuantity(qty, DEFAULT_QUANTITY);
+    this.#logPreview(cantidad, 'repartidores');
     return Array.from({ length: cantidad }, generateMockDriver).map(
       ({ password, ...repartidor }) => repartidor,
     );
@@ -74,6 +80,7 @@ export class MocksService {
    */
   previewOrders(qty) {
     const cantidad = this.#parseQuantity(qty, DEFAULT_QUANTITY);
+    this.#logPreview(cantidad, 'pedidos');
     return Array.from({ length: cantidad }, () => generateMockOrder(generateMockId()));
   }
 
@@ -87,6 +94,7 @@ export class MocksService {
   previewDeliveries(qty) {
     const cantidad = this.#parseQuantity(qty, DEFAULT_QUANTITY);
     const { drivers: asignadas } = splitMockUsers(cantidad);
+    this.#logPreview(cantidad, 'entregas');
 
     return Array.from({ length: cantidad }, (_, indice) => {
       const pedido = { _id: generateMockId(), ...generateMockOrder(generateMockId()) };
@@ -105,7 +113,9 @@ export class MocksService {
 
     return this.#guardar(async () => {
       const usuarios = await this.#insertUsers(cantidad);
-      return this.#summary(usuarios.length, this.#users);
+      const resumen = this.#summary(usuarios.length, this.#users);
+      this.#logLoad([resumen]);
+      return resumen;
     });
   }
 
@@ -148,11 +158,13 @@ export class MocksService {
 
       const entregas = await this.#insertDeliveries(pedidos.slice(0, cantidades.deliveries));
 
-      return [
+      const resumen = [
         this.#summary(usuarios.length, this.#users),
         this.#summary(pedidos.length, this.#orders),
         this.#summary(entregas.length, this.#deliveries),
       ];
+      this.#logLoad(resumen);
+      return resumen;
     });
   }
 
@@ -194,6 +206,13 @@ export class MocksService {
       const pedidosAsignados = pedidos.slice(0, repartidores.length).map((pedido) => pedido._id);
       await this.#orders.setStatus(pedidosAsignados, ORDER_STATUS.ASSIGNED);
     }
+
+    const sinRepartidor = pedidos.length - repartidores.length;
+    if (sinRepartidor > 0) {
+      this.#logger.warning(
+        `Datos de prueba: ${sinRepartidor} de ${pedidos.length} entregas quedaron sin repartidor asignado`,
+      );
+    }
     return entregas;
   }
 
@@ -209,6 +228,17 @@ export class MocksService {
 
   #summary(insertados, repository) {
     return { insertados, coleccion: repository.collectionName };
+  }
+
+  /** Una vista previa no cambia nada: solo interesa mientras se desarrolla (nivel debug). */
+  #logPreview(cantidad, tipo) {
+    this.#logger.debug(`Datos de prueba: vista previa de ${cantidad} ${tipo}, sin guardar`);
+  }
+
+  /** Una carga sí modifica la base: queda como evento normal del sistema (nivel info). */
+  #logLoad(resumen) {
+    const detalle = resumen.map(({ insertados, coleccion }) => `${insertados} ${coleccion}`).join(', ');
+    this.#logger.info(`Datos de prueba cargados: ${detalle}`);
   }
 
   /**

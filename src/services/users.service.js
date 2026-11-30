@@ -10,6 +10,7 @@ import {
 } from '../constants/index.js';
 import { AppError, ERRORS } from '../errors/index.js';
 import { isEmail, isPlainObject, isTextBetween, pickDefined } from '../utils/validators.js';
+import { logger as appLogger } from '../utils/logger.js';
 
 const CREATE_FIELDS = Object.freeze(['firstName', 'lastName', 'email', 'password', 'role']);
 // El email identifica al usuario y la contraseña tiene su propio flujo: no se editan por aquí
@@ -27,22 +28,30 @@ export class UsersService {
   #orders;
   #deliveries;
   #hashPassword;
+  #logger;
 
   /**
    * @param {object} repository objeto con la interfaz de UsersRepository
    * @param {{ ordersRepository: object, deliveriesRepository: object,
-   *   hashPassword?: (password: string) => Promise<string> }} dependencias
-   *   repositories para saber si un usuario tiene pedidos o entregas, y la función de hash
-   *   (se puede reemplazar en pruebas para no pagar el costo de bcrypt)
+   *   hashPassword?: (password: string) => Promise<string>, logger?: object }} dependencias
+   *   repositories para saber si un usuario tiene pedidos o entregas, la función de hash
+   *   (se puede reemplazar en pruebas para no pagar el costo de bcrypt) y el destino del
+   *   registro de eventos (por defecto, el logger de la aplicación)
    */
   constructor(
     repository,
-    { ordersRepository: orders, deliveriesRepository: deliveries, hashPassword = hashWithBcrypt },
+    {
+      ordersRepository: orders,
+      deliveriesRepository: deliveries,
+      hashPassword = hashWithBcrypt,
+      logger = appLogger,
+    },
   ) {
     this.#repository = repository;
     this.#orders = orders;
     this.#deliveries = deliveries;
     this.#hashPassword = hashPassword;
+    this.#logger = logger;
   }
 
   /**
@@ -97,11 +106,15 @@ export class UsersService {
       throw new AppError(ERRORS.USER_ALREADY_EXISTS);
     }
 
-    return this.#repository.create({
+    const usuario = await this.#repository.create({
       ...datos,
       role: datos.role ?? DEFAULT_USER_ROLE,
       password: await this.#hashPassword(datos.password),
     });
+
+    // Se registra el identificador y el rol: el email y la contraseña no van al registro
+    this.#logger.info(`Usuario registrado: ${usuario._id} (rol ${usuario.role})`);
+    return usuario;
   }
 
   /**
@@ -151,6 +164,8 @@ export class UsersService {
     if (await this.#hasRelatedData(id)) throw new AppError(ERRORS.USER_HAS_RELATED_DATA, mensaje);
     const eliminado = await this.#repository.deleteIfAvailable(id);
     if (!eliminado) await this.#throwMissingOrReserved(id, mensaje);
+
+    this.#logger.info(`Usuario eliminado: ${id}`);
     return eliminado;
   }
 

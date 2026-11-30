@@ -9,6 +9,7 @@ import {
 } from '../constants/index.js';
 import { AppError, ERRORS } from '../errors/index.js';
 import { isPlainObject } from '../utils/validators.js';
+import { logger as appLogger } from '../utils/logger.js';
 
 const STATUSES = Object.values(DELIVERY_STATUS);
 // Error con que se responde al intentar asignar un pedido que ya no está recién creado
@@ -24,15 +25,18 @@ export class DeliveriesService {
   #repository;
   #orders;
   #users;
+  #logger;
 
   /**
    * @param {object} repository objeto con la interfaz de DeliveriesRepository
-   * @param {{ ordersRepository: object, usersRepository: object }} dependencias
+   * @param {{ ordersRepository: object, usersRepository: object, logger?: object }} dependencias
+   *   `logger`: destino del registro de eventos; por defecto, el logger de la aplicación
    */
-  constructor(repository, { ordersRepository: orders, usersRepository: users }) {
+  constructor(repository, { ordersRepository: orders, usersRepository: users, logger = appLogger }) {
     this.#repository = repository;
     this.#orders = orders;
     this.#users = users;
+    this.#logger = logger;
   }
 
   /**
@@ -135,6 +139,7 @@ export class DeliveriesService {
     );
     if (!asignado) await this.#undoAssignment({ orderId, driverId, entrega, eraPendiente: Boolean(pendiente) });
 
+    this.#logger.info(`Entrega ${entrega._id} asignada: pedido ${orderId}, repartidor ${driverId}`);
     return this.#repository.getById(entrega._id);
   }
 
@@ -149,6 +154,9 @@ export class DeliveriesService {
       await this.#repository.deleteById(entrega._id);
     }
     await this.#users.setAvailability([driverId], true);
+    this.#logger.warning(
+      `Asignación deshecha: el pedido ${orderId} cambió de estado mientras se le asignaba el repartidor ${driverId}`,
+    );
     throw new AppError(NOT_ASSIGNABLE_ERRORS[pedido?.status] ?? ERRORS.DELIVERY_ALREADY_ASSIGNED);
   }
 }
