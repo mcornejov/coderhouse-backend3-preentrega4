@@ -1,7 +1,7 @@
 {
-  "name": "coderhouse-backend3-preentrega3",
-  "version": "0.3.0",
-  "description": "ShipNow API (Backend III, pre-entrega 3): API de logística con Express y MongoDB en capas, con manejo centralizado de errores (errores personalizados, diccionario de errores y middleware global), pedidos, entregas y módulo de mocking.",
+  "name": "coderhouse-backend3-preentrega4",
+  "version": "0.4.0",
+  "description": "ShipNow API (Backend III, pre-entrega 4): API de logística con Express y MongoDB en capas, con logging centralizado con Winston (niveles propios, archivo de errores con rotación diaria y endpoint de prueba), manejo centralizado de errores y módulo de mocking.",
   "type": "module",
   "main": "src/server.js",
   "scripts": {
@@ -22,6 +22,8 @@
     "mocking",
     "faker",
     "manejo-de-errores",
+    "logging",
+    "winston",
     "backend"
   ],
   "author": "mcornejov",
@@ -35,7 +37,9 @@
     "bcrypt": "^6.0.0",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
-    "mongoose": "^9.13.1"
+    "mongoose": "^9.13.1",
+    "winston": "^3.19.0",
+    "winston-daily-rotate-file": "^5.0.0"
   },
   "devDependencies": {
     "chai": "^6.3.0",

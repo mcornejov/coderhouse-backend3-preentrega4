@@ -7,7 +7,9 @@ node_modules/
 # El proyecto fija sus versiones con pnpm-lock.yaml
 package-lock.json
 
-# Registros
+# Registros que genera la aplicación: la carpeta se conserva (.gitkeep), su contenido no
+logs/*
+!logs/.gitkeep
 *.log
 npm-debug.log*
 

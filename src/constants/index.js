@@ -132,6 +132,30 @@ export const LIST_MAX_RESULTS = 100;
 /** Tamaño máximo del cuerpo JSON de una petición. */
 export const JSON_BODY_LIMIT = '100kb';
 
+/** Niveles de log de la aplicación, del más grave al más detallado. */
+export const LOG_LEVEL = Object.freeze({
+  FATAL: 'fatal',
+  ERROR: 'error',
+  WARNING: 'warning',
+  INFO: 'info',
+  HTTP: 'http',
+  DEBUG: 'debug',
+});
+
+/**
+ * Prioridad de cada nivel para Winston: el número menor es el más grave. Un logger configurado
+ * en un nivel registra ese nivel y todos los de número menor (con `info`: info, warning, error
+ * y fatal, pero no http ni debug).
+ */
+export const LOG_LEVEL_PRIORITY = Object.freeze({
+  [LOG_LEVEL.FATAL]: 0,
+  [LOG_LEVEL.ERROR]: 1,
+  [LOG_LEVEL.WARNING]: 2,
+  [LOG_LEVEL.INFO]: 3,
+  [LOG_LEVEL.HTTP]: 4,
+  [LOG_LEVEL.DEBUG]: 5,
+});
+
 /** Valor del campo `status` en las respuestas de la API. */
 export const RESPONSE_STATUS = Object.freeze({
   SUCCESS: 'success',
