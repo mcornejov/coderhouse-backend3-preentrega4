@@ -17,6 +17,11 @@ configuración de entorno y constantes).
 
 - [Cómo correr el proyecto](#cómo-correr-el-proyecto)
 - [Logging](#logging)
+  - [Herramienta y configuración](#herramienta-y-configuración)
+  - [Niveles](#niveles)
+  - [Comportamiento según el entorno](#comportamiento-según-el-entorno)
+  - [Archivos, rotación y Git](#archivos-rotación-y-git)
+  - [Qué se registra](#qué-se-registra)
 - [Cómo probar el logger](#cómo-probar-el-logger)
 - [Manejo de errores](#manejo-de-errores)
 - [Datos de prueba (mocks)](#datos-de-prueba-mocks)
