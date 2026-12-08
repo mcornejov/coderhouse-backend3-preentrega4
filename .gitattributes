@@ -1,0 +1,3 @@
+# Finales de línea LF en cualquier sistema, también en un clon hecho con Git para Windows:
+# el código y los archivos de configuración se usan tal como están en el repositorio
+* text=auto eol=lf
